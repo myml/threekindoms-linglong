@@ -4,7 +4,7 @@
 #   - 源码从上游 Git 拉取
 #   - 美术/音频资源从上游 Release 素材包拉取
 #   - three.js 与字体由上游的 build-app.mjs 在构建时生成到 vendor/
-#   - 启动脚本、桌面项和图标全部在本文件中生成
+#   - 启动脚本、桌面项和图标放在本仓库的 files/ 目录
 #
 # 媒体文件不放进 Git。上游 Release 素材包和 Node 压缩包都锁定了 SHA-256；
 # 上游替换资源或版本不匹配时构建会失败，而不是悄悄打进错误的包。
@@ -92,34 +92,8 @@ build: |
   install -m 0755 /project/files/bin/threekindoms-web.py "$PREFIX/bin/threekindoms-web"
   chmod 0755 "$PREFIX/bin/threekindoms-web"
 
-  cat > "$PREFIX/share/applications/io.github.tianlin.threekindoms.web.desktop" <<'EOF'
-  [Desktop Entry]
-  Type=Application
-  Name=Three Kingdoms HD-2D (Web)
-  Name[zh_CN]=三国 HD-2D（浏览器版）
-  Name[zh_TW]=三國 HD-2D（瀏覽器版）
-  Comment=Turn-based Three Kingdoms strategy game, opened in the default browser
-  Comment[zh_CN]=回合制三国战略游戏，用系统默认浏览器打开
-  Comment[zh_TW]=回合制三國戰略遊戲，用系統預設瀏覽器開啟
-  Exec=threekindoms-web
-  Icon=io.github.tianlin.threekindoms.web
-  Terminal=false
-  Categories=Game;StrategyGame;
-  Keywords=Three Kingdoms;Sangokushi;三国;三國;
-  StartupNotify=false
-  EOF
+  install -m 0644 /project/files/share/applications/io.github.tianlin.threekindoms.web.desktop \
+      "$PREFIX/share/applications/"
+  install -m 0644 /project/files/share/icons/hicolor/scalable/apps/io.github.tianlin.threekindoms.web.svg \
+      "$PREFIX/share/icons/hicolor/scalable/apps/"
 
-  cat > "$PREFIX/share/icons/hicolor/scalable/apps/io.github.tianlin.threekindoms.web.svg" <<'EOF'
-  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-    <defs>
-      <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0" stop-color="#2b1a0c"/>
-        <stop offset="1" stop-color="#0c0804"/>
-      </linearGradient>
-    </defs>
-    <rect width="512" height="512" rx="96" fill="url(#bg)"/>
-    <rect x="24" y="24" width="464" height="464" rx="76" fill="none" stroke="#a67c3d" stroke-width="6"/>
-    <text x="256" y="315" text-anchor="middle" font-family="Noto Serif CJK SC, Noto Serif SC, serif" font-weight="900" font-size="200" fill="#e8c26a" stroke="#3b240c" stroke-width="8" paint-order="stroke">三国</text>
-    <text x="256" y="418" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-weight="700" font-size="54" letter-spacing="10" fill="#d2a957">HD-2D</text>
-  </svg>
-  EOF

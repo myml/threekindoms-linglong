@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Three Kingdoms HD-2D (Web)
+Name[zh_CN]=三国 HD-2D（浏览器版）
+Name[zh_TW]=三國 HD-2D（瀏覽器版）
+Comment=Turn-based Three Kingdoms strategy game, opened in the default browser
+Comment[zh_CN]=回合制三国战略游戏，用系统默认浏览器打开
+Comment[zh_TW]=回合制三國戰略遊戲，用系統預設瀏覽器開啟
+Exec=threekindoms-web
+Icon=io.github.tianlin.threekindoms.web
+Terminal=false
+Categories=Game;StrategyGame;
+Keywords=Three Kingdoms;Sangokushi;三国;三國;
+StartupNotify=false
