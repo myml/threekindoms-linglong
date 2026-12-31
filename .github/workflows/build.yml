@@ -1,0 +1,41 @@
+name: Build Linglong package
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+    inputs:
+      format:
+        description: "导出格式"
+        type: choice
+        default: layer
+        options:
+          - layer
+          - uab
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build and export Linglong package
+        uses: linglongdev/linglong-builder-cicd@v1.0.2
+        with:
+          file: linglong.yaml
+          format: ${{ github.event.inputs.format || 'layer' }}
+
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: threekindoms-web-${{ github.event.inputs.format || 'layer' }}
+          path: |
+            *.layer
+            *.uab
+          if-no-files-found: error
+          retention-days: 30

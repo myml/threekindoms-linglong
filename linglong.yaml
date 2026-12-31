@@ -1,0 +1,302 @@
+# SPDX-License-Identifier: MIT
+#
+# 只需要这个文件即可构建浏览器版玲珑包：
+#   - 源码从上游 Git 拉取
+#   - 美术/音频资源从上游 Release 素材包拉取
+#   - three.js 与字体由上游的 build-app.mjs 在构建时生成到 vendor/
+#   - 启动脚本、桌面项和图标全部在本文件中生成
+#
+# 媒体文件不放进 Git。上游 Release 素材包和 Node 压缩包都锁定了 SHA-256；
+# 上游替换资源或版本不匹配时构建会失败，而不是悄悄打进错误的包。
+
+version: "1"
+
+package:
+  id: io.github.tianlin.threekindoms.web
+  name: threekindoms-web
+  version: 0.5.0.0
+  kind: app
+  description: |
+    三国 HD-2D 浏览器版：回合制三国战略游戏的静态网页版。
+    在玲珑沙箱内启动本地静态服务器，用系统默认浏览器打开，不需要 Electron。
+
+command:
+  - threekindoms-web
+
+base: org.deepin.base/25.2.2
+
+sources:
+  # 上游代码。若在自己的 fork 上改过游戏代码，把 url/commit 换成自己的 fork。
+  - kind: git
+    url: https://github.com/tianlin/threekindoms.git
+    commit: f4189894c77de105d52e0d221c08020490efacea
+    name: threekindoms
+
+  # 上游美术/音频素材包（ASSETS.sha256 列出的文件），构建时解压到源码树。
+  - kind: file
+    url: https://github.com/tianlin/threekindoms/releases/download/v0.5.0/threekindoms-assets-0.5.0.zip
+    digest: 621694cb6c0c3fb1bdc9b8a1bec37fcf0e51467d0860b3cf37a2f4f00d5f649e
+    name: threekindoms-assets-0.5.0.zip
+
+  # 背景音乐 Remix 包（可选素材；没有它游戏会用代码合成替代音乐）。
+  - kind: file
+    url: https://github.com/tianlin/threekindoms/releases/download/v0.3.6/threekindoms-bgm-remix-0.3.6.zip
+    digest: df4ba7cfa5a44cd6d78b151ca8051efd2a1861036cff6801980744b0c06e4585
+    name: threekindoms-bgm-remix-0.3.6.zip
+
+  # 构建工具（不是运行时依赖）：Node 22 + npm，用来运行上游的 build-app.mjs。
+  - kind: file
+    url: https://nodejs.org/dist/v22.22.0/node-v22.22.0-linux-x64.tar.xz
+    digest: 9aa8e9d2298ab68c600bd6fb86a6c13bce11a4eca1ba9b39d79fa021755d7c37
+    name: node-v22.22.0-linux-x64.tar.xz
+
+# build-app.mjs 需要 git（读取源码清单）和 cwebp（单挑条带转 WebP）。
+buildext:
+  apt:
+    build_depends:
+      - git
+      - webp
+
+build: |
+  set -e
+
+  NODE_TAR=/project/linglong/sources/node-v22.22.0-linux-x64.tar.xz
+  NODE_DIR=/tmp/node-v22.22.0-linux-x64
+  tar -xJf "$NODE_TAR" -C /tmp
+  export PATH="$NODE_DIR/bin:$PATH"
+
+  SRC=/tmp/threekindoms-src
+  cp -a /project/linglong/sources/threekindoms "$SRC"
+  cd "$SRC"
+
+  # 媒体文件只来自 Release，不来自 Git。解压后按仓库自带的清单逐文件校验。
+  unzip -oq /project/linglong/sources/threekindoms-assets-0.5.0.zip
+  sha256sum -c --quiet ASSETS.sha256
+
+  # 背景音乐包，文件自带 SHA256SUMS。
+  unzip -oq /project/linglong/sources/threekindoms-bgm-remix-0.3.6.zip
+  ( cd hd2d-mvp/assets/audio/remix && sha256sum -c --quiet SHA256SUMS )
+
+  # 只要 three.js/字体用于生成静态站；忽略 Electron 等 postinstall，避免下载桌面二进制。
+  npm --prefix hd2d-mvp/desktop ci --ignore-scripts
+  node hd2d-mvp/desktop/build-app.mjs
+
+  mkdir -p "$PREFIX/bin" \
+           "$PREFIX/share/threekindoms-web" \
+           "$PREFIX/share/applications" \
+           "$PREFIX/share/icons/hicolor/scalable/apps"
+
+  cp -a hd2d-mvp/desktop/app/. "$PREFIX/share/threekindoms-web/"
+  install -m 0644 LICENSE LICENSE-ART NOTICE "$PREFIX/share/threekindoms-web/"
+
+  cat > "$PREFIX/bin/threekindoms-web" <<'PY'
+  #!/usr/bin/python3
+  """Serve the static browser build on loopback and open it in the default browser.
+
+  The game itself is only HTML/JS/assets: this process is a tiny static file server.
+  The Linglong sandbox shares the host network namespace, so the browser on the
+  host can reach 127.0.0.1.  The page opened in the browser is a wrapper around
+  index.html; when that tab is closed it tells the server to stop.
+  """
+  import os
+  import shutil
+  import subprocess
+  import sys
+  import threading
+  import time
+  from functools import partial
+  from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+  from pathlib import Path
+
+  APP_ROOT = Path(__file__).resolve().parent.parent
+  SITE = APP_ROOT / "share" / "threekindoms-web"
+  IDLE_SECONDS = 600
+  BYE_GRACE_SECONDS = 5
+
+  WRAPPER = """<!doctype html>
+  <html lang="zh-CN">
+  <head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>三国 HD-2D</title>
+  <style>
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #000; }
+    iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; }
+  </style>
+  </head>
+  <body>
+  <iframe id="game" src="index.html" allow="autoplay; gamepad; fullscreen" allowfullscreen></iframe>
+  <script>
+  (() => {
+    const frame = document.getElementById('game');
+    const ping = () => fetch('/__ping', { cache: 'no-store' }).catch(() => {});
+    ping();
+    setInterval(ping, 20000);
+    addEventListener('pagehide', () => { try { navigator.sendBeacon('/__bye'); } catch (_) {} });
+    frame.addEventListener('load', () => { try { frame.focus(); } catch (_) {} });
+  })();
+  </script>
+  </body>
+  </html>
+  """
+
+  state = {"last": time.monotonic(), "bye": None}
+  lock = threading.Lock()
+
+
+  def touch():
+      with lock:
+          state["last"] = time.monotonic()
+
+
+  def log(message):
+      print(message, file=sys.stderr, flush=True)
+
+
+  class Handler(SimpleHTTPRequestHandler):
+      def end_headers(self):
+          self.send_header("Cache-Control", "no-store")
+          super().end_headers()
+
+      def _empty(self, code=204):
+          self.send_response(code)
+          self.send_header("Content-Length", "0")
+          self.end_headers()
+
+      def _path(self):
+          return self.path.split("?", 1)[0].split("#", 1)[0]
+
+      def do_GET(self):
+          path = self._path()
+          if path == "/__ping":
+              touch()
+              return self._empty()
+          if path == "/__bye":
+              with lock:
+                  state["bye"] = time.monotonic()
+              return self._empty()
+          if path == "/":
+              self.send_response(302)
+              self.send_header("Location", "/__launch")
+              self.send_header("Content-Length", "0")
+              self.end_headers()
+              return
+          if path in ("/__launch", "/__launch.html"):
+              body = WRAPPER.encode("utf-8")
+              self.send_response(200)
+              self.send_header("Content-Type", "text/html; charset=utf-8")
+              self.send_header("Content-Length", str(len(body)))
+              self.end_headers()
+              self.wfile.write(body)
+              return
+          touch()
+          super().do_GET()
+
+      def do_POST(self):
+          path = self._path()
+          if path == "/__ping":
+              touch()
+              return self._empty()
+          if path == "/__bye":
+              with lock:
+                  state["bye"] = time.monotonic()
+              return self._empty()
+          self.send_error(404)
+
+      def log_message(self, *args):
+          pass
+
+
+  def watch(server):
+      while True:
+          time.sleep(0.5)
+          now = time.monotonic()
+          with lock:
+              bye = state["bye"]
+              last = state["last"]
+          if bye is not None and now - bye > BYE_GRACE_SECONDS:
+              with lock:
+                  if state["last"] > bye:
+                      state["bye"] = None
+                  else:
+                      server.shutdown()
+                      return
+          if now - last > IDLE_SECONDS:
+              server.shutdown()
+              return
+
+
+  def open_browser(url, server):
+      exe = shutil.which("xdg-open") or "/usr/bin/xdg-open"
+      try:
+          proc = subprocess.Popen([exe, url], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+      except OSError as err:
+          log(f"cannot run {exe}: {err}")
+          server.shutdown()
+          return
+
+      def wait():
+          rc = proc.wait()
+          if rc != 0:
+              err = proc.stderr.read().decode("utf-8", "replace").strip()
+              log(f"xdg-open failed ({rc}): {err}")
+              server.shutdown()
+
+      threading.Thread(target=wait, daemon=True).start()
+
+
+  def main():
+      if not (SITE / "index.html").is_file():
+          log(f"game files missing: {SITE / 'index.html'}")
+          return 1
+      port = int(os.environ.get("THREEKINDOMS_PORT", "0"))
+      server = ThreadingHTTPServer(("127.0.0.1", port), partial(Handler, directory=str(SITE)))
+      server.daemon_threads = True
+      url = f"http://127.0.0.1:{server.server_address[1]}/__launch"
+      log(f"serving {SITE} at {url}")
+      threading.Thread(target=watch, args=(server,), daemon=True).start()
+      if not os.environ.get("THREEKINDOMS_NO_BROWSER"):
+          open_browser(url, server)
+      try:
+          server.serve_forever(poll_interval=0.5)
+      finally:
+          server.server_close()
+      return 0
+
+
+  if __name__ == "__main__":
+      sys.exit(main())
+  PY
+  chmod 0755 "$PREFIX/bin/threekindoms-web"
+
+  cat > "$PREFIX/share/applications/io.github.tianlin.threekindoms.web.desktop" <<'EOF'
+  [Desktop Entry]
+  Type=Application
+  Name=Three Kingdoms HD-2D (Web)
+  Name[zh_CN]=三国 HD-2D（浏览器版）
+  Name[zh_TW]=三國 HD-2D（瀏覽器版）
+  Comment=Turn-based Three Kingdoms strategy game, opened in the default browser
+  Comment[zh_CN]=回合制三国战略游戏，用系统默认浏览器打开
+  Comment[zh_TW]=回合制三國戰略遊戲，用系統預設瀏覽器開啟
+  Exec=threekindoms-web
+  Icon=io.github.tianlin.threekindoms.web
+  Terminal=false
+  Categories=Game;StrategyGame;
+  Keywords=Three Kingdoms;Sangokushi;三国;三國;
+  StartupNotify=false
+  EOF
+
+  cat > "$PREFIX/share/icons/hicolor/scalable/apps/io.github.tianlin.threekindoms.web.svg" <<'EOF'
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+    <defs>
+      <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#2b1a0c"/>
+        <stop offset="1" stop-color="#0c0804"/>
+      </linearGradient>
+    </defs>
+    <rect width="512" height="512" rx="96" fill="url(#bg)"/>
+    <rect x="24" y="24" width="464" height="464" rx="76" fill="none" stroke="#a67c3d" stroke-width="6"/>
+    <text x="256" y="315" text-anchor="middle" font-family="Noto Serif CJK SC, Noto Serif SC, serif" font-weight="900" font-size="200" fill="#e8c26a" stroke="#3b240c" stroke-width="8" paint-order="stroke">三国</text>
+    <text x="256" y="418" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-weight="700" font-size="54" letter-spacing="10" fill="#d2a957">HD-2D</text>
+  </svg>
+  EOF
