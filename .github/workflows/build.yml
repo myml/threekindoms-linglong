@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Build and export Linglong package
-        uses: linglongdev/linglong-builder-cicd@v1.0.2
+        uses: linglongdev/linglong-builder-cicd@main
         with:
           file: linglong.yaml
           format: ${{ github.event.inputs.format || 'layer' }}
